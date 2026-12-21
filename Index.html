@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ВСОШ Физкультура — Подготовка сборной</title>
+  <script src="https://tailwindcss.com"></script>
+  <script src="https://jsdelivr.net"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans min-h-screen">
+
+  <div id="app" class="max-w-md mx-auto bg-white min-h-screen shadow-lg flex flex-col">
+    <header class="bg-emerald-600 text-white p-4 flex justify-between items-center shadow">
+      <h1 class="font-bold text-lg">🏆 ВСОШ ФК</h1>
+      <div id="user-controls" class="hidden flex items-center gap-3 text-sm">
+        <span id="score-badge" class="bg-emerald-800 px-2.5 py-1 rounded-full font-semibold">0 XP</span>
+        <button onclick="logout()" class="underline text-emerald-100">Выйти</button>
+      </div>
+    </header>
+
+    <main id="login-screen" class="p-6 flex-1 flex flex-col justify-center">
+      <h2 class="text-2xl font-bold mb-2 text-center">Закрытый доступ</h2>
+      <p class="text-sm text-slate-500 text-center mb-6">Вход только для участников сборной</p>
+      <div class="space-y-4">
+        <input id="email" type="email" placeholder="Ваш Email" class="w-full p-3 border rounded-xl outline-none focus:border-emerald-500">
+        <input id="password" type="password" placeholder="Пароль" class="w-full p-3 border rounded-xl outline-none focus:border-emerald-500">
+        <button onclick="login()" class="w-full bg-emerald-600 text-white font-bold py-3 rounded-xl hover:bg-emerald-700 transition">Войти</button>
+        <p id="login-error" class="text-red-500 text-sm text-center hidden"></p>
+      </div>
+    </main>
+
+    <main id="dashboard-screen" class="p-4 flex-1 hidden space-y-4">
+      <div class="flex gap-2">
+        <button onclick="startErrorPractice()" id="errors-btn" class="flex-1 bg-amber-500 text-white font-bold py-3 px-4 rounded-xl shadow hover:bg-amber-600 transition text-sm">
+          🔥 Работа над ошибками (<span id="error-count">0</span>)
+        </button>
+        <button onclick="openCustomTestModal()" class="flex-1 bg-indigo-600 text-white font-bold py-3 px-4 rounded-xl shadow hover:bg-indigo-700 transition text-sm">
+          ⚙️ Свой тест
+        </button>
+      </div>
+
+      <h3 class="font-bold text-slate-500 uppercase text-xs tracking-wider pt-2">Разделы и темы</h3>
+      <div id="topics-list" class="space-y-3"></div>
+    </main>
+
+    <main id="topic-screen" class="p-4 flex-1 hidden flex flex-col">
+      <button onclick="showDashboard()" class="text-emerald-600 font-semibold text-sm mb-3 self-start">← Назад к темам</button>
+      <h2 id="topic-title" class="text-xl font-bold mb-4"></h2>
+
+      <div class="flex bg-slate-100 p-1 rounded-xl mb-4 text-sm font-semibold">
+        <button onclick="switchTab('theory')" id="tab-theory" class="flex-1 py-2 rounded-lg bg-white shadow">📖 Теория</button>
+        <button onclick="switchTab('cards')" id="tab-cards" class="flex-1 py-2 rounded-lg text-slate-600">🗂 Карточки</button>
+        <button onclick="switchTab('quiz')" id="tab-quiz" class="flex-1 py-2 rounded-lg text-slate-600">✅ Тест</button>
+      </div>
+
+      <div id="view-theory" class="bg-slate-50 p-4 rounded-xl leading-relaxed text-slate-700 border"></div>
+
+      <div id="view-cards" class="hidden flex-1 flex flex-col items-center justify-center">
+        <div onclick="flipCard()" id="flashcard" class="w-full min-h-[200px] bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-6 flex items-center justify-center text-center font-bold text-lg cursor-pointer shadow-sm">
+          Нажмите, чтобы перевернуть
+        </div>
+        <div class="flex gap-3 w-full mt-4">
+          <button onclick="nextCard()" class="w-full bg-slate-800 text-white py-3 rounded-xl font-bold">Следующая карточка →</button>
+        </div>
+      </div>
+
+      <div id="view-quiz" class="hidden space-y-4">
+        <div id="quiz-container"></div>
+      </div>
+    </main>
+
+    <div id="custom-modal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4">
+      <div class="bg-white rounded-2xl p-5 max-w-sm w-full space-y-4">
+        <h3 class="font-bold text-lg">Собрать свой тест</h3>
+        <div id="custom-topics-checkboxes" class="max-h-48 overflow-y-auto space-y-2 text-sm"></div>
+        <button onclick="startCustomTest()" class="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl">Начать тест</button>
+        <button onclick="closeCustomTestModal()" class="w-full text-slate-500 text-sm py-1">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://wmugcyvzmzukvdzhwicj.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_vBQunT5wvij4Ka-HJnnDMw_2t47WtRt';
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    let currentUser = null;
+    let topics = [];
+    let questions = [];
+    let progress = [];
+    let activeQuestions = [];
+    let currentQIndex = 0;
+    let cardFlipped = false;
+
+    async function init() {
+      const { data: { session } } = await db.auth.getSession();
+      if (session) {
+        currentUser = session.user;
+        loadData();
+      }
+    }
+
+    async function login() {
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+      const errEl = document.getElementById('login-error');
+      errEl.classList.add('hidden');
+
+      const { data, error } = await db.auth.signInWithPassword({ email, password });
+      if (error) {
+        errEl.textContent = 'Неверный логин или пароль';
+        errEl.classList.remove('hidden');
+      } else {
+        currentUser = data.user;
+        loadData();
+      }
+    }
+
+    async function logout() {
+      await db.auth.signOut();
+      location.reload();
+    }
+
+    async function loadData() {
+      document.getElementById('login-screen').classList.add('hidden');
+      document.getElementById('user-controls').classList.remove('hidden');
+
+      const [tRes, qRes, pRes] = await Promise.all([
+        db.from('topics').select('*').order('order_index'),
+        db.from('questions').select('*'),
+        db.from('user_progress').select('*').eq('user_id', currentUser.id)
+      ]);
+
+      topics = tRes.data || [];
+      questions = qRes.data || [];
+      progress = pRes.data || [];
+
+      updateStats();
+      renderTopics();
+      showDashboard();
+    }
+
+    function updateStats() {
+      const solved = progress.filter(p => p.is_correct).length;
+      const errors = progress.filter(p => !p.is_correct).length;
+      document.getElementById('score-badge').textContent = `${solved * 10} XP`;
+      document.getElementById('error-count').textContent = errors;
+    }
+
+    function renderTopics() {
+      const list = document.getElementById('topics-list');
+      list.innerHTML = '';
+      topics.forEach(t => {
+        const topicQs = questions.filter(q => q.topic_id === t.id);
+        const solvedQs = topicQs.filter(q => progress.some(p => p.question_id === q.id && p.is_correct));
+        const div = document.createElement('div');
+        div.className = 'p-4 border rounded-2xl hover:border-emerald-500 cursor-pointer transition bg-white shadow-sm';
+        div.onclick = () => openTopic(t);
+        div.innerHTML = `
+          <div class="text-xs text-emerald-600 font-bold mb-1">${t.category}</div>
+          <div class="font-bold text-slate-800">${t.title}</div>
+          <div class="text-xs text-slate-400 mt-2">Пройдено: ${solvedQs.length} из ${topicQs.length}</div>
+        `;
+        list.appendChild(div);
+      });
+    }
+
+    function showDashboard() {
+      document.getElementById('topic-screen').classList.add('hidden');
+      document.getElementById('dashboard-screen').classList.remove('hidden');
+      updateStats();
+      renderTopics();
+    }
+
+    function openTopic(topic) {
+      document.getElementById('dashboard-screen').classList.add('hidden');
+      document.getElementById('topic-screen').classList.remove('hidden');
+      document.getElementById('topic-title').textContent = topic.title;
+      document.getElementById('view-theory').textContent = topic.theory_text;
+
+      activeQuestions = questions.filter(q => q.topic_id === topic.id);
+      currentQIndex = 0;
+      switchTab('theory');
+    }
+
+    function switchTab(tab) {
+      ['theory', 'cards', 'quiz'].forEach(t => {
+        document.getElementById(`view-${t}`).classList.add('hidden');
+        document.getElementById(`tab-${t}`).className = 'flex-1 py-2 rounded-lg text-slate-600';
+      });
+      document.getElementById(`view-${tab}`).classList.remove('hidden');
+      document.getElementById(`tab-${tab}`).className = 'flex-1 py-2 rounded-lg bg-white shadow';
+
+      if (tab === 'cards') renderCard();
+      if (tab === 'quiz') { currentQIndex = 0; renderQuestion(); }
+    }
+
+    function renderCard() {
+      const card = document.getElementById('flashcard');
+      if (!activeQuestions.length) { card.textContent = 'Карточек пока нет'; return; }
+      const q = activeQuestions[currentQIndex % activeQuestions.length];
+      cardFlipped = false;
+      card.textContent = q.question_text;
+      card.className = 'w-full min-h-[200px] bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-6 flex items-center justify-center text-center font-bold text-lg cursor-pointer';
+    }
+
+    function flipCard() {
+      if (!activeQuestions.length) return;
+      const q = activeQuestions[currentQIndex % activeQuestions.length];
+      const card = document.getElementById('flashcard');
+      cardFlipped = !cardFlipped;
+      if (cardFlipped) {
+        card.textContent = q.options[q.correct_index];
+        card.className = 'w-full min-h-[200px] bg-amber-50 border-2 border-amber-300 rounded-2xl p-6 flex items-center justify-center text-center font-bold text-lg cursor-pointer';
+      } else {
+        card.textContent = q.question_text;
+card.className = 'w-full min-h-[200px] bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-6 flex items-center justify-center text-center font-bold text-lg cursor-pointer';
+}
+}
+function nextCard() {
+currentQIndex++;
+renderCard();
+}
+function renderQuestion() {
+const container = document.getElementById('quiz-container');
+if (!activeQuestions.length) { container.innerHTML = 'Вопросов пока нет'; return; }
+if (currentQIndex >= activeQuestions.length) {
+container.innerHTML = <div class="text-center p-6 bg-emerald-50 rounded-2xl"><h3 class="font-bold text-xl mb-2">Тренировка завершена!</h3><button onclick="showDashboard()" class="mt-4 bg-emerald-600 text-white px-6 py-2 rounded-xl font-bold">К списку тем</button></div>;
+return;
+}
+const q = activeQuestions[currentQIndex];
+const topic = topics.find(t => t.id === q.topic_id);
+container.innerHTML = <div class="text-xs text-slate-400 mb-1">Вопрос ${currentQIndex + 1} из ${activeQuestions.length}</div> <div class="font-bold text-lg mb-4">${q.question_text}</div> <div class="space-y-2" id="options-box"></div> <div id="feedback-box" class="hidden mt-4 p-4 rounded-xl text-sm"></div>;
+const box = document.getElementById('options-box');
+q.options.forEach((opt, idx) => {
+const btn = document.createElement('button');
+btn.className = 'w-full text-left p-3.5 border rounded-xl hover:bg-slate-50 font-medium transition';
+btn.textContent = opt;
+btn.onclick = () => checkAnswer(idx, q, topic);
+box.appendChild(btn);
+});
+}
+async function checkAnswer(selectedIdx, q, topic) {
+const isCorrect = selectedIdx === q.correct_index;
+const fb = document.getElementById('feedback-box');
+document.querySelectorAll('#options-box button').forEach(b => b.disabled = true);
+await db.from('user_progress').upsert({
+user_id: currentUser.id,
+question_id: q.id,
+is_correct: isCorrect,
+updated_at: new Date().toISOString()
+}, { onConflict: 'user_id,question_id' });
+const existing = progress.find(p => p.question_id === q.id);
+if (existing) existing.is_correct = isCorrect;
+else progress.push({ user_id: currentUser.id, question_id: q.id, is_correct: isCorrect });
+updateStats();
+fb.classList.remove('hidden');
+if (isCorrect) {
+fb.className = 'mt-4 p-4 rounded-xl text-sm bg-emerald-100 text-emerald-900';
+fb.innerHTML = <b>✅ Верно!</b><br><button onclick="currentQIndex++; renderQuestion()" class="mt-3 bg-emerald-600 text-white px-4 py-2 rounded-lg font-bold">Дальше →</button>;
+} else {
+fb.className = 'mt-4 p-4 rounded-xl text-sm bg-red-100 text-red-900 space-y-2';
+fb.innerHTML = <div><b>❌ Ошибка!</b> Правильный ответ: <i>${q.options[q.correct_index]}</i></div> <div class="bg-white/70 p-2.5 rounded-lg text-slate-800"><b>Повтори теорию (${topic ? topic.title : ''}):</b><br>${q.explanation || (topic ? topic.theory_text : '')}</div> <button onclick="currentQIndex++; renderQuestion()" class="mt-2 bg-red-600 text-white px-4 py-2 rounded-lg font-bold">Понятно, дальше →</button>;
+}
+}
+function startErrorPractice() {
+const errorIds = progress.filter(p => !p.is_correct).map(p => p.question_id);
+activeQuestions = questions.filter(q => errorIds.includes(q.id));
+if (!activeQuestions.length) { alert('У тебя пока нет ошибок! Пройди тесты в темах.'); return; }
+document.getElementById('dashboard-screen').classList.add('hidden');
+document.getElementById('topic-screen').classList.remove('hidden');
+document.getElementById('topic-title').textContent = '🔥 Работа над ошибками';
+switchTab('quiz');
+}
+function openCustomTestModal() {
+const box = document.getElementById('custom-topics-checkboxes');
+box.innerHTML = '';
+topics.forEach(t => {
+box.innerHTML += <label class="flex items-center gap-2 p-2 border rounded-lg"><input type="checkbox" value="${t.id}" checked> <span>${t.title}</span></label>;
+});
+document.getElementById('custom-modal').classList.remove('hidden');
+document.getElementById('custom-modal').classList.add('flex');
+}
+function closeCustomTestModal() {
+document.getElementById('custom-modal').classList.add('hidden');
+document.getElementById('custom-modal').classList.remove('flex');
+}
+function startCustomTest() {
+const checked = Array.from(document.querySelectorAll('#custom-topics-checkboxes input:checked')).map(i => Number(i.value));
+activeQuestions = questions.filter(q => checked.includes(q.topic_id)).sort(() => Math.random() - 0.5);
+closeCustomTestModal();
+if (!activeQuestions.length) { alert('В выбранных темах нет вопросов'); return; }
+document.getElementById('dashboard-screen').classList.add('hidden');
+document.getElementById('topic-screen').classList.remove('hidden');
+document.getElementById('topic-title').textContent = '⚙️ Свой тест';
+switchTab('quiz');
+}
+init();
